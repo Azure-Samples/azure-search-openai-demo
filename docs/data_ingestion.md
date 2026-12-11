@@ -277,12 +277,12 @@ The cloud ingestion pipeline uses four Azure Functions as custom skills within a
 
 The functions are defined in the `app/functions/` directory, and the custom skillset is configured in the `app/backend/setup_cloud_ingestion.py` script.
 
-#### [Document Extractor Function](app/functions/document_extractor/)
+#### [Document Extractor Function](../app/functions/document_extractor/)
 
 - Implements the [document extraction](#document-extraction) stage
 - Emits markdown text with `<figure id="...">` placeholders and figure metadata
 
-#### [Figure Processor Function](app/functions/figure_processor/)
+#### [Figure Processor Function](../app/functions/figure_processor/)
 
 - Implements the [figure processing](#figure-processing) stage
 - Emits enriched figure metadata with descriptions, URLs, and embeddings
@@ -297,7 +297,7 @@ The functions are defined in the `app/functions/` directory, and the custom skil
   - File metadata (file_name, storageUrl)
 - Creates a `consolidated_document` object that the text processor can consume
 
-#### [Text Processor Function](app/functions/text_processor/)
+#### [Text Processor Function](../app/functions/text_processor/)
 
 - Implements the [text processing](#text-processing) stage (figure merging, chunking, embedding)
 - Receives the consolidated document with enriched figures from the Shaper skill
