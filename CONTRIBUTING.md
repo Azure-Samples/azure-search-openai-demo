@@ -116,7 +116,7 @@ python -m pip install -r requirements-dev.txt
 Run `ruff` to lint a file:
 
 ```shell
-python -m ruff <path-to-file>
+python -m ruff check <path-to-file>
 ```
 
 Run `black` to format a file:
