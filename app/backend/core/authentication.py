@@ -3,7 +3,9 @@
 import base64
 import json
 import logging
+from enum import Enum
 from typing import Any, Optional
+from urllib.parse import urlparse
 
 import aiohttp
 import jwt
@@ -29,6 +31,16 @@ class AuthError(Exception):
 
     def __str__(self) -> str:
         return self.error or ""
+
+
+class PathAccess(Enum):
+    """Which storage a requested file path may be read from"""
+
+    DENIED = "denied"
+    # The path matched a document from the shared content storage, or access control is not enforced
+    GLOBAL_STORAGE = "global_storage"
+    # The path only matched documents uploaded by the current user, so it must only be read from their own storage
+    USER_STORAGE = "user_storage"
 
 
 class AuthenticationHelper:
@@ -177,10 +189,21 @@ class AuthenticationHelper:
                 raise
             return {}
 
-    async def check_path_auth(self, path: str, auth_claims: dict[str, Any], search_client: SearchClient) -> bool:
+    async def check_path_auth(
+        self,
+        path: str,
+        auth_claims: dict[str, Any],
+        search_client: SearchClient,
+        user_storage_endpoint: Optional[str] = None,
+    ) -> PathAccess:
+        """
+        Checks whether the user can access the file at the given path, and which storage the file should be read from.
+        If user_storage_endpoint is set, documents stored there are user uploads, which only allow access to the
+        user's own uploaded file and not to a file with the same name in the shared content storage.
+        """
         # If there was no access control or no path, then the path is allowed
         if not self.enforce_access_control or len(path) == 0:
-            return True
+            return PathAccess.GLOBAL_STORAGE
 
         # Filter down to only chunks that are from the specific source file
         # Sourcepage is used for GPT-4V
@@ -191,15 +214,38 @@ class AuthenticationHelper:
 
         # If the filter returns any results, the user is allowed to access the document
         # Otherwise, access is denied
+        document = await self.find_first_document(filter, auth_claims, search_client)
+        if document is None:
+            return PathAccess.DENIED
+        storage_url = document.get("storageUrl", "")
+        if not self.is_user_storage_url(storage_url, user_storage_endpoint):
+            return PathAccess.GLOBAL_STORAGE
+
+        # The first match is a user upload, so check whether a document from the shared content storage also matches
+        storage_url_for_filter = storage_url.replace("'", "''")
+        document = await self.find_first_document(
+            f"({filter}) and storageUrl ne '{storage_url_for_filter}'", auth_claims, search_client
+        )
+        if document is not None and not self.is_user_storage_url(document.get("storageUrl"), user_storage_endpoint):
+            return PathAccess.GLOBAL_STORAGE
+        return PathAccess.USER_STORAGE
+
+    @staticmethod
+    async def find_first_document(
+        filter: str, auth_claims: dict[str, Any], search_client: SearchClient
+    ) -> Optional[dict[str, Any]]:
         results = await search_client.search(
             search_text="*", top=1, filter=filter, query_source_authorization=auth_claims["access_token"]
         )
-        allowed = False
-        async for _ in results:
-            allowed = True
-            break
+        async for document in results:
+            return document
+        return None
 
-        return allowed
+    @staticmethod
+    def is_user_storage_url(storage_url: Optional[str], user_storage_endpoint: Optional[str]) -> bool:
+        if not storage_url or not user_storage_endpoint:
+            return False
+        return urlparse(storage_url).netloc.lower() == urlparse(user_storage_endpoint).netloc.lower()
 
     async def create_pem_format(self, jwks, token):
         unverified_header = jwt.get_unverified_header(token)

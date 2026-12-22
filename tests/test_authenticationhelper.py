@@ -12,7 +12,7 @@ from azure.search.documents.indexes.models import SearchField, SearchIndex
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from core.authentication import AuthenticationHelper, AuthError
+from core.authentication import AuthenticationHelper, AuthError, PathAccess
 
 from .mocks import MockAsyncPageIterator, MockResponse
 
@@ -156,7 +156,7 @@ async def test_check_path_auth_denied(monkeypatch, mock_confidential_client_succ
             auth_claims={"access_token": "MockToken"},
             search_client=create_search_client(),
         )
-        is False
+        is PathAccess.DENIED
     )
     assert access_token == "MockToken"
     assert filter == "(sourcefile eq 'Benefit_Options-2.pdf') or (sourcepage eq 'Benefit_Options-2.pdf')"
@@ -184,7 +184,7 @@ async def test_check_path_auth_allowed_sourcepage(
             auth_claims={"access_token": "MockToken"},
             search_client=create_search_client(),
         )
-        is True
+        is PathAccess.GLOBAL_STORAGE
     )
     assert access_token == "MockToken"
     assert (
@@ -215,7 +215,7 @@ async def test_check_path_auth_allowed_sourcefile(
             auth_claims={"access_token": "MockToken"},
             search_client=create_search_client(),
         )
-        is True
+        is PathAccess.GLOBAL_STORAGE
     )
     assert access_token == "MockToken"
     assert filter == "(sourcefile eq 'Benefit_Options.pdf') or (sourcepage eq 'Benefit_Options.pdf')"
@@ -242,7 +242,7 @@ async def test_check_path_auth_allowed_empty(
             auth_claims={"access_token": "MockToken"},
             search_client=create_search_client(),
         )
-        is True
+        is PathAccess.GLOBAL_STORAGE
     )
     assert access_token is None
     assert filter is None
@@ -270,13 +270,84 @@ async def test_check_path_auth_hash_in_filename(
             auth_claims={"access_token": "MockToken"},
             search_client=create_search_client(),
         )
-        is True
+        is PathAccess.GLOBAL_STORAGE
     )
     assert access_token == "MockToken"
     assert filter == (
         "(sourcefile eq 'Benefit_Options.pdf#textafterfragment') "
         "or (sourcepage eq 'Benefit_Options.pdf#textafterfragment')"
     )
+
+
+USER_STORAGE_ENDPOINT = "https://userstorage.dfs.core.windows.net"
+USER_UPLOAD = {
+    "sourcefile": "Bob's report.pdf",
+    "storageUrl": f"{USER_STORAGE_ENDPOINT}/user-content/OID_X/Bob's report.pdf",
+}
+OTHER_USER_UPLOAD = {"sourcefile": "Bob's report.pdf", "storageUrl": f"{USER_STORAGE_ENDPOINT}/other/Bob's report.pdf"}
+GLOBAL_DOCUMENT = {
+    "sourcefile": "Bob's report.pdf",
+    "storageUrl": "https://globalstorage.blob.core.windows.net/content/Bob's report.pdf",
+}
+GLOBAL_DOCUMENT_WITHOUT_STORAGE_URL = {"sourcefile": "Bob's report.pdf"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "matching_documents, expected_access, expected_search_count",
+    [
+        ([GLOBAL_DOCUMENT], PathAccess.GLOBAL_STORAGE, 1),
+        ([GLOBAL_DOCUMENT_WITHOUT_STORAGE_URL], PathAccess.GLOBAL_STORAGE, 1),
+        ([GLOBAL_DOCUMENT, USER_UPLOAD], PathAccess.GLOBAL_STORAGE, 1),
+        ([USER_UPLOAD], PathAccess.USER_STORAGE, 2),
+        ([USER_UPLOAD, OTHER_USER_UPLOAD], PathAccess.USER_STORAGE, 2),
+        ([USER_UPLOAD, GLOBAL_DOCUMENT], PathAccess.GLOBAL_STORAGE, 2),
+        ([USER_UPLOAD, GLOBAL_DOCUMENT_WITHOUT_STORAGE_URL], PathAccess.GLOBAL_STORAGE, 2),
+    ],
+)
+async def test_check_path_auth_user_storage(
+    monkeypatch,
+    mock_confidential_client_success,
+    mock_validate_token_success,
+    matching_documents,
+    expected_access,
+    expected_search_count,
+):
+    auth_helper_enforce_access_control = create_authentication_helper(enforce_access_control=True)
+    filters = []
+
+    async def mock_search(self, *args, **kwargs):
+        filter = kwargs.get("filter")
+        filters.append(filter)
+        assert kwargs.get("query_source_authorization") == "MockToken"
+        excluded_storage_url = re.search(r" and storageUrl ne '(.*)'$", filter)
+        return MockAsyncPageIterator(
+            data=[
+                document
+                for document in matching_documents
+                if excluded_storage_url is None
+                or document.get("storageUrl") != excluded_storage_url.group(1).replace("''", "'")
+            ]
+        )
+
+    monkeypatch.setattr(SearchClient, "search", mock_search)
+
+    assert (
+        await auth_helper_enforce_access_control.check_path_auth(
+            path="Bob's report.pdf",
+            auth_claims={"access_token": "MockToken"},
+            search_client=create_search_client(),
+            user_storage_endpoint=USER_STORAGE_ENDPOINT,
+        )
+        is expected_access
+    )
+    path_filter = "(sourcefile eq 'Bob''s report.pdf') or (sourcepage eq 'Bob''s report.pdf')"
+    assert filters[0] == path_filter
+    assert len(filters) == expected_search_count
+    if expected_search_count == 2:
+        assert filters[1] == (
+            f"({path_filter}) and storageUrl ne '{USER_STORAGE_ENDPOINT}/user-content/OID_X/Bob''s report.pdf'"
+        )
 
 
 @pytest.mark.asyncio
@@ -302,7 +373,7 @@ async def test_check_path_auth_allowed_without_access_control(
             auth_claims={"access_token": "MockToken"},
             search_client=create_search_client(),
         )
-        is True
+        is PathAccess.GLOBAL_STORAGE
     )
     assert filter is None
     assert access_token is None

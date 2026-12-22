@@ -11,6 +11,8 @@ from quart import Response as QuartResponse
 
 import app
 
+from .mocks import MockAsyncPageIterator
+
 
 def fake_response(http_code):
     return Response(http_code, request=Request(method="get", url="https://foo.bar/"))
@@ -168,9 +170,13 @@ async def test_search_image_embeddings_ignored_without_multimodal(client):
 async def test_content_file_missing_content_settings(auth_client, monkeypatch):
     blob_manager = auth_client.config[app.CONFIG_GLOBAL_BLOB_MANAGER]
 
+    async def fake_search(*args, **kwargs):
+        return MockAsyncPageIterator([{"sourcefile": "file.pdf"}])
+
     async def fake_download_blob(_path, user_oid=None, container=None):
         return b"data", {}
 
+    monkeypatch.setattr(auth_client.config[app.CONFIG_SEARCH_CLIENT], "search", fake_search)
     monkeypatch.setattr(blob_manager, "download_blob", fake_download_blob)
 
     response = await auth_client.get("/content/file.pdf", headers={"Authorization": "Bearer token"})

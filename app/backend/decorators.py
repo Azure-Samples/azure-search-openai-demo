@@ -5,14 +5,20 @@ from typing import Any, TypeVar, cast
 
 from quart import abort, current_app, request
 
-from config import CONFIG_AUTH_CLIENT, CONFIG_SEARCH_CLIENT
-from core.authentication import AuthError
+from config import (
+    CONFIG_AUTH_CLIENT,
+    CONFIG_SEARCH_CLIENT,
+    CONFIG_USER_BLOB_MANAGER,
+    CONFIG_USER_UPLOAD_ENABLED,
+)
+from core.authentication import AuthError, PathAccess
 from error import error_response
 
 
-def authenticated_path(route_fn: Callable[[str, dict[str, Any]], Any]):
+def authenticated_path(route_fn: Callable[[str, dict[str, Any], PathAccess], Any]):
     """
-    Decorator for routes that request a specific file that might require access control enforcement
+    Decorator for routes that request a specific file that might require access control enforcement.
+    Passes the route which storage the file may be read from.
     """
 
     @wraps(route_fn)
@@ -24,20 +30,23 @@ def authenticated_path(route_fn: Callable[[str, dict[str, Any]], Any]):
         # If authentication is enabled, validate the user can access the file
         auth_helper = current_app.config[CONFIG_AUTH_CLIENT]
         search_client = current_app.config[CONFIG_SEARCH_CLIENT]
-        authorized = False
+        user_storage_endpoint = None
+        if current_app.config[CONFIG_USER_UPLOAD_ENABLED]:
+            user_storage_endpoint = current_app.config[CONFIG_USER_BLOB_MANAGER].endpoint
+        path_access = PathAccess.DENIED
         try:
             auth_claims = await auth_helper.get_auth_claims_if_enabled(request.headers)
-            authorized = await auth_helper.check_path_auth(path, auth_claims, search_client)
+            path_access = await auth_helper.check_path_auth(path, auth_claims, search_client, user_storage_endpoint)
         except AuthError:
             abort(403)
         except Exception as error:
             logging.exception("Problem checking path auth %s", error)
             return error_response(error, route="/content")
 
-        if not authorized:
+        if path_access == PathAccess.DENIED:
             abort(403)
 
-        return await route_fn(path, auth_claims)
+        return await route_fn(path, auth_claims, path_access)
 
     return auth_handler
 
