@@ -335,6 +335,7 @@ python ./scripts/manageacl.py  -v --acl-action update_storage_urls --url <https:
 
 Going forward, all uploaded documents will have their `storageUrl` set in the search index.
 This is necessary to disambiguate user-uploaded documents from admin-uploaded documents.
+When a user opens a citation, the file is read from the storage that the matching document's `storageUrl` points to: the user's own directory for documents they uploaded, or the main Blob container for all other documents. If a user uploads a file with the same name as a document in the main Blob container that they can also access, the document from the main Blob container is shown.
 
 ## Enabling CORS for an alternate frontend
 

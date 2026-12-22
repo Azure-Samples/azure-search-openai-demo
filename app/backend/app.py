@@ -89,7 +89,7 @@ from config import (
     CONFIG_VECTOR_SEARCH_ENABLED,
     CONFIG_WEB_SOURCE_ENABLED,
 )
-from core.authentication import AuthenticationHelper
+from core.authentication import AuthenticationHelper, PathAccess
 from core.sessionhelper import create_session_id
 from decorators import authenticated, authenticated_path
 from error import error_dict, error_response
@@ -141,28 +141,28 @@ async def assets(path):
 
 @bp.route("/content/<path>")
 @authenticated_path
-async def content_file(path: str, auth_claims: dict[str, Any]):
+async def content_file(path: str, auth_claims: dict[str, Any], path_access: PathAccess):
     """
     Serve content files from blob storage from within the app to keep the example self-contained.
     *** NOTE *** if you are using app services authentication, this route will return unauthorized to all users that are not logged in
     if AZURE_ENFORCE_ACCESS_CONTROL is not set or false, logged in users can access all files regardless of access control
     if AZURE_ENFORCE_ACCESS_CONTROL is set to true, logged in users can only access files they have access to
+    if USE_USER_UPLOAD is set to true, files that only match the user's uploaded documents are read from the user's uploads
     This is also slow and memory hungry.
     """
     current_app.logger.info("Opening file %s", path)
-    blob_manager: BlobManager = current_app.config[CONFIG_GLOBAL_BLOB_MANAGER]
-
-    # Get bytes and properties from the blob manager
-    result = await blob_manager.download_blob(path)
-
-    if result is None:
-        current_app.logger.info("Path not found in general Blob container: %s", path)
-        if current_app.config[CONFIG_USER_UPLOAD_ENABLED]:
-            user_oid = auth_claims["oid"]
-            user_blob_manager: AdlsBlobManager = current_app.config[CONFIG_USER_BLOB_MANAGER]
-            result = await user_blob_manager.download_blob(path, user_oid=user_oid)
-            if result is None:
-                current_app.logger.exception("Path not found in DataLake: %s", path)
+    result = None
+    if path_access == PathAccess.GLOBAL_STORAGE:
+        blob_manager: BlobManager = current_app.config[CONFIG_GLOBAL_BLOB_MANAGER]
+        result = await blob_manager.download_blob(path)
+        if result is None:
+            current_app.logger.info("Path not found in general Blob container: %s", path)
+    elif path_access == PathAccess.USER_STORAGE:
+        user_oid = auth_claims["oid"]
+        user_blob_manager: AdlsBlobManager = current_app.config[CONFIG_USER_BLOB_MANAGER]
+        result = await user_blob_manager.download_blob(path, user_oid=user_oid)
+        if result is None:
+            current_app.logger.info("Path not found in DataLake: %s", path)
 
     if not result:
         abort(404)
