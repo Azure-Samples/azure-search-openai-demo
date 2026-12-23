@@ -129,7 +129,7 @@ When you run these configurations, you can set breakpoints in your code and debu
 ## Using a local OpenAI-compatible API
 
 You may want to save costs by developing against a local LLM server, such as
-[llamafile](https://github.com/Mozilla-Ocho/llamafile/). Note that a local LLM
+[llamafile](https://github.com/mozilla-ai/llamafile/). Note that a local LLM
 will generally be slower and not as sophisticated.
 
 Once the local LLM server is running and serving an OpenAI-compatible endpoint, set these environment variables:
