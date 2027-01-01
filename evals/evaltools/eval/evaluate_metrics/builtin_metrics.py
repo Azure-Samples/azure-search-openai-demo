@@ -13,6 +13,9 @@ from .base_metric import BaseMetric
 # they send `max_completion_tokens` instead of `max_tokens`. Reasoning models
 # such as gpt-5 reject `max_tokens`, and passing this flag is safe for
 # non-reasoning models too. Requires azure-ai-evaluation>=1.18.0.
+# Each evaluator also receives threshold=cls.PASSING_THRESHOLD (4) so row-level
+# `*_result` and `*_threshold` fields in `eval_results.jsonl` match `summary.json`
+# instead of using azure-ai-evaluation's default threshold of 3.
 
 
 class BuiltinRatingMetric(BaseMetric):
@@ -33,7 +36,12 @@ class BuiltinRelevanceMetric(BuiltinRatingMetric):
 
     @classmethod
     def evaluator_fn(cls, openai_config, azure_credential=None, **kwargs):
-        return RelevanceEvaluator(openai_config, credential=azure_credential, is_reasoning_model=True)
+        return RelevanceEvaluator(
+            openai_config,
+            credential=azure_credential,
+            threshold=cls.PASSING_THRESHOLD,
+            is_reasoning_model=True,
+        )
 
 
 class BuiltinCoherenceMetric(BuiltinRatingMetric):
@@ -42,7 +50,12 @@ class BuiltinCoherenceMetric(BuiltinRatingMetric):
 
     @classmethod
     def evaluator_fn(cls, openai_config, azure_credential=None, **kwargs):
-        return CoherenceEvaluator(openai_config, credential=azure_credential, is_reasoning_model=True)
+        return CoherenceEvaluator(
+            openai_config,
+            credential=azure_credential,
+            threshold=cls.PASSING_THRESHOLD,
+            is_reasoning_model=True,
+        )
 
 
 class BuiltinGroundednessMetric(BuiltinRatingMetric):
@@ -51,7 +64,12 @@ class BuiltinGroundednessMetric(BuiltinRatingMetric):
 
     @classmethod
     def evaluator_fn(cls, openai_config, azure_credential=None, **kwargs):
-        return GroundednessEvaluator(openai_config, credential=azure_credential, is_reasoning_model=True)
+        return GroundednessEvaluator(
+            openai_config,
+            credential=azure_credential,
+            threshold=cls.PASSING_THRESHOLD,
+            is_reasoning_model=True,
+        )
 
 
 class BuiltinSimilarityMetric(BuiltinRatingMetric):
@@ -60,7 +78,12 @@ class BuiltinSimilarityMetric(BuiltinRatingMetric):
 
     @classmethod
     def evaluator_fn(cls, openai_config, azure_credential=None, **kwargs):
-        return SimilarityEvaluator(openai_config, credential=azure_credential, is_reasoning_model=True)
+        return SimilarityEvaluator(
+            openai_config,
+            credential=azure_credential,
+            threshold=cls.PASSING_THRESHOLD,
+            is_reasoning_model=True,
+        )
 
 
 class BuiltinFluencyMetric(BuiltinRatingMetric):
@@ -69,7 +92,12 @@ class BuiltinFluencyMetric(BuiltinRatingMetric):
 
     @classmethod
     def evaluator_fn(cls, openai_config, azure_credential=None, **kwargs):
-        return FluencyEvaluator(openai_config, credential=azure_credential, is_reasoning_model=True)
+        return FluencyEvaluator(
+            openai_config,
+            credential=azure_credential,
+            threshold=cls.PASSING_THRESHOLD,
+            is_reasoning_model=True,
+        )
 
 
 class BuiltinF1ScoreMetric(BaseMetric):

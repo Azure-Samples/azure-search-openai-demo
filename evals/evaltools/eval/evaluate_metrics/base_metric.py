@@ -8,6 +8,7 @@ logger = logging.getLogger("evaltools")
 
 class BaseMetric(ABC):
     METRIC_NAME = "name_of_metric"
+    PASSING_THRESHOLD = 4
 
     @classmethod
     @abstractmethod
@@ -41,8 +42,8 @@ class BaseMetric(ABC):
                 rating_column_name,
             )
 
-        # Count how many ratings passed threshold of 4+
-        pass_count = int(df[rating_column_name].apply(lambda rating: rating >= 4).sum())
+        # Count how many ratings met or exceeded the passing threshold
+        pass_count = int(df[rating_column_name].apply(lambda rating: rating >= cls.PASSING_THRESHOLD).sum())
 
         return {
             "pass_count": pass_count,

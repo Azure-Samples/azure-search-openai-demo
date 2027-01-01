@@ -1,5 +1,14 @@
-import pandas as pd
+import json
+from unittest.mock import AsyncMock, patch
 
+import pandas as pd
+import pytest
+from openai.resources.chat.completions import AsyncCompletions
+from openai.types.chat import ChatCompletion, ChatCompletionMessage
+from openai.types.chat.chat_completion import Choice
+from openai.types.completion_usage import CompletionUsage
+
+from eval_compare import PASSING_SCORE
 from evaltools.eval.evaluate_metrics import builtin_metrics, code_metrics
 
 
@@ -175,3 +184,81 @@ def test_builtin_f1_score():
     assert metric.METRIC_NAME == "f1_score"
     df = pd.DataFrame([{"f1_score": 5}, {"f1_score": 4}, {"f1_score": 3}])
     assert metric.get_aggregate_stats(df) == {"mean": 4.0, "max": 5, "min": 3}
+
+
+def make_score_completion(score: int) -> ChatCompletion:
+    return ChatCompletion(
+        id="chatcmpl-test",
+        created=0,
+        model="gpt-5.4",
+        object="chat.completion",
+        choices=[
+            Choice(
+                index=0,
+                finish_reason="stop",
+                message=ChatCompletionMessage(
+                    role="assistant",
+                    content=json.dumps({"score": score, "reason": f"score {score}"}),
+                ),
+            )
+        ],
+        usage=CompletionUsage(prompt_tokens=10, completion_tokens=5, total_tokens=15),
+    )
+
+
+def test_builtin_metrics_pass_shared_threshold(monkeypatch):
+    credential = object()
+    openai_config = {
+        "azure_endpoint": "https://example.openai.azure.com",
+        "azure_deployment": "eval",
+    }
+    metric_evaluators = [
+        (builtin_metrics.BuiltinRelevanceMetric, "RelevanceEvaluator"),
+        (builtin_metrics.BuiltinCoherenceMetric, "CoherenceEvaluator"),
+        (builtin_metrics.BuiltinGroundednessMetric, "GroundednessEvaluator"),
+        (builtin_metrics.BuiltinSimilarityMetric, "SimilarityEvaluator"),
+        (builtin_metrics.BuiltinFluencyMetric, "FluencyEvaluator"),
+    ]
+
+    for metric, evaluator_name in metric_evaluators:
+        captured = {}
+
+        def evaluator(model_config, **kwargs):
+            captured["threshold"] = kwargs.get("threshold")
+            return object()
+
+        monkeypatch.setattr(builtin_metrics, evaluator_name, evaluator)
+        metric.evaluator_fn(openai_config=openai_config, azure_credential=credential)
+
+        assert captured["threshold"] == PASSING_SCORE
+
+
+@pytest.mark.parametrize(
+    ("metric", "call_kwargs"),
+    [
+        (builtin_metrics.BuiltinRelevanceMetric, {"query": "q", "response": "a"}),
+        (builtin_metrics.BuiltinCoherenceMetric, {"query": "q", "response": "a"}),
+        (builtin_metrics.BuiltinGroundednessMetric, {"query": "q", "response": "a", "context": "c"}),
+        (builtin_metrics.BuiltinSimilarityMetric, {"query": "q", "response": "a", "ground_truth": "gt"}),
+        (builtin_metrics.BuiltinFluencyMetric, {"response": "a"}),
+    ],
+)
+def test_builtin_metrics_row_results_match_summary_pass_count(metric, call_kwargs):
+    openai_config = {
+        "azure_endpoint": "https://example.openai.azure.com",
+        "azure_deployment": "eval",
+        "api_key": "test-key",
+    }
+    evaluator = metric.evaluator_fn(openai_config=openai_config)
+    mock_create = AsyncMock(side_effect=[make_score_completion(5), make_score_completion(4), make_score_completion(3)])
+
+    with patch.object(AsyncCompletions, "create", mock_create):
+        rows = [evaluator(**call_kwargs) for _ in range(3)]
+
+    col = metric.RATING_COLUMN
+    summary_stats = metric.get_aggregate_stats(pd.DataFrame(rows))
+    row_pass_count = sum(1 for row in rows if row[f"{col}_result"] == "pass")
+
+    assert row_pass_count == summary_stats["pass_count"] == 2
+    assert [row[f"{col}_threshold"] for row in rows] == [PASSING_SCORE, PASSING_SCORE, PASSING_SCORE]
+    assert [row[f"{col}_result"] for row in rows] == ["pass", "pass", "fail"]
